@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chat Overlay</title>
+
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@300..800&display=swap');
+
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    font-family: 'Host Grotesk', sans-serif;
+}
+
+#chat-container {
+    padding: 25px;
+    max-width: 350px;
+    margin: auto;
+}
+
+/* Overlay scale */
+.small-overlay #chat-container { transform: scale(0.6); }
+.large-overlay #chat-container { transform: scale(1.2); }
+
+.message-container {
+    position: relative;
+    margin-bottom: 14px;
+    animation: slideIn 0.5s ease forwards;
+}
+
+/* CHAT MESSAGE */
+.message {
+    background: rgba(23, 25, 28, 0.92);
+    padding: 24px 12px 12px;
+    margin-left: 15px;
+    border-radius: 18px;
+    color: #f0f0f0;
+    position: relative;
+    word-wrap: break-word;
+}
+
+/* USERNAME BOX */
+.username-box {
+    position: absolute;
+    top: -18px;
+    left: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background: rgba(240,240,240,1);
+    color: #17191c;
+    font-weight: 600;
+    border-radius: 14px;
+    white-space: nowrap;
+    z-index: 2;
+}
+
+.source-icon {
+    height: 1em;
+}
+
+.badge {
+    height: 0.9em;
+    margin-top: -2px;
+}
+
+/* TEXT */
+.text {
+    font-size: clamp(0.85em, 2.5vw, 1em);
+    line-height: 1.4;
+}
+
+.text img {
+    max-width: 1.5em;
+    vertical-align: middle;
+}
+
+/* EVENT MESSAGE */
+.event-message {
+    background: rgba(50,50,70,1);
+    padding: 12px;
+    border-radius: 18px;
+    color: #ffd700;
+    font-weight: bold;
+    animation: slideIn 0.5s ease forwards;
+}
+
+/* REMOVE ANIMATION */
+.fade-out {
+    animation: slideOut 0.4s ease forwards;
+}
+
+@keyframes slideIn {
+    from { opacity: 0; transform: translateX(-25px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes slideOut {
+    from { opacity: 1; transform: translateX(0); }
+    to { opacity: 0; transform: translateX(25px); }
+}
+</style>
+</head>
+
+<body>
+<div id="chat-container"></div>
+
+<script>
+const chatContainer = document.getElementById("chat-container");
+const MAX_MESSAGES = 3;
+
+let lastSender = null;
+let lastMessageDiv = null;
+
+/* URL PARAMS */
+const params = new URLSearchParams(window.location.search);
+const roomID = params.get("session") || "SakaiKatsuro";
+const password = "false";
+const featuredMode = false;
+
+/* SCALE */
+if (params.get("size") === "small") document.body.classList.add("small-overlay");
+if (params.get("size") === "large") document.body.classList.add("large-overlay");
+
+/* REMOVE OLDEST */
+function trimMessages() {
+    while (chatContainer.children.length > MAX_MESSAGES) {
+        const oldest = chatContainer.firstElementChild;
+        oldest.classList.add("fade-out");
+        setTimeout(() => oldest.remove(), 400);
+    }
+}
+
+/* EVENTS */
+function addEvent(data) {
+    const div = document.createElement("div");
+    div.className = "event-message";
+
+    if (data.type === "follow") div.textContent = `${data.chatname} followed!`;
+    if (data.type === "subscription") div.textContent = `${data.chatname} subscribed!`;
+    if (data.type === "donation") div.textContent = `${data.chatname} donated ${data.amount || ""}!`;
+
+    chatContainer.appendChild(div);
+    trimMessages();
+}
+
+/* CHAT */
+function addMessage(data) {
+    if (!data.chatname || !data.chatmessage) return;
+
+    if (["follow","subscription","donation"].includes(data.type)) {
+        addEvent(data);
+        return;
+    }
+
+    if (lastSender === data.chatname && lastMessageDiv) {
+        const text = document.createElement("div");
+        text.className = "text";
+        text.innerHTML = data.chatmessage;
+        lastMessageDiv.querySelector(".message").appendChild(text);
+        return;
+    }
+
+    const wrap = document.createElement("div");
+    wrap.className = "message-container";
+
+    let sourceIcon = "";
+    if (data.type) {
+        sourceIcon = `<img class="source-icon" src="https://socialstream.ninja/sources/images/${data.type}.png" onerror="this.remove()">`;
+    }
+
+    let badges = "";
+    if (data.chatbadges) {
+        data.chatbadges.slice(0,1).forEach(b => {
+            if (b.src) badges += `<img class="badge" src="${b.src}">`;
+        });
+    }
+
+    wrap.innerHTML = `
+        <div class="message">
+            <div class="username-box">
+                ${sourceIcon}
+                <span>${data.chatname}</span>
+                ${badges}
+            </div>
+            <div class="text">${data.chatmessage}</div>
+        </div>
+    `;
+
+    chatContainer.appendChild(wrap);
+    lastSender = data.chatname;
+    lastMessageDiv = wrap;
+
+    trimMessages();
+}
+
+/* IFRAME */
+const iframe = document.createElement("iframe");
+iframe.src = featuredMode
+? `https://vdo.socialstream.ninja/?ln&password=${password}&exclude=${roomID}&scene&novideo&noaudio&cleanoutput&room=${roomID}`
+: `https://vdo.socialstream.ninja/?ln&password=${password}&push&novideo&noaudio&autostart&cleanoutput&room=${roomID}`;
+
+iframe.style.cssText = "width:0;height:0;position:fixed;left:-100px;top:-100px;";
+document.body.appendChild(iframe);
+
+/* RECEIVE */
+window.addEventListener("message", e => {
+    if (e.source !== iframe.contentWindow) return;
+    if (e.data?.dataReceived?.overlayNinja) {
+        addMessage(e.data.dataReceived.overlayNinja);
+    }
+});
+
+/* SOCKET FALLBACK */
+let socket;
+let serverURL = params.has("localserver")
+? "ws://127.0.0.1:3000"
+: "wss://io.socialstream.ninja";
+
+function connectSocket() {
+    socket = new WebSocket(serverURL);
+    socket.onopen = () => socket.send(JSON.stringify({join: roomID, out:3, in:4}));
+    socket.onmessage = e => addMessage(JSON.parse(e.data));
+    socket.onclose = () => setTimeout(connectSocket, 1000);
+}
+
+if (params.has("server") || params.has("server2")) {
+    serverURL = params.get("server") || params.get("server2");
+    connectSocket();
+}
+</script>
+</body>
+</html>
